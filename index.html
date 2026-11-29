@@ -43,23 +43,31 @@ body {
 	flex-direction: column;
 	justify-content: center;
 	align-items: center;
-	visibility: hidden;
+	/* Show the loading screen immediately, no black flash */
+	visibility: visible;
+	/* Used for fade-out */
+	transition: opacity 1s ease;
+}
+#status.fade-out {
+	opacity: 0;
+	pointer-events: none;
 }
 
 #status-splash {
-	max-height: 100%;
-	max-width: 100%;
+	/* Centre the GIF, keep it at 50 % of viewport size */
+	max-height: 50vh;
+	max-width: 50vw;
 	margin: auto;
+	object-fit: contain;
+	/* Used for fade-out of the GIF only */
+	transition: opacity 1s ease;
+}
+#status-splash.fade-out {
+	opacity: 0;
 }
 
 #status-splash.show-image--false {
 	display: none;
-}
-
-#status-splash.fullsize--true {
-	height: 100%;
-	width: 100%;
-	object-fit: contain;
 }
 
 #status-splash.use-filter--false {
@@ -104,7 +112,8 @@ body {
 		</noscript>
 
 		<div id="status">
-			<img id="status-splash" class="show-image--true fullsize--true use-filter--false" src="index.png" alt="">
+			<!-- ▼ Replace loading.gif with your own GIF filename ▼ -->
+			<img id="status-splash" class="show-image--true use-filter--false" src="loading.gif" alt="">
 			<progress id="status-progress"></progress>
 			<div id="status-notice"></div>
 		</div>
@@ -174,7 +183,6 @@ const engine = new Engine(GODOT_CONFIG);
 			} catch (err) {
 				serviceWorkerRegistrationPromise = Promise.reject(new Error('Service worker registration failed.'));
 			}
-			// There's a chance that installing the service worker would fix the issue
 			Promise.race([
 				serviceWorkerRegistrationPromise.then((registration) => {
 					if (registration != null) {
@@ -182,23 +190,48 @@ const engine = new Engine(GODOT_CONFIG);
 					}
 					return registration;
 				}).then(() => engine.installServiceWorker()),
-				// For some reason, `getRegistration()` can stall
 				new Promise((resolve) => {
 					setTimeout(() => resolve(), 2000);
 				}),
 			]).then(() => {
-				// Reload if there was no error.
 				window.location.reload();
 			}).catch((err) => {
 				console.error('Error while registering service worker:', err);
 			});
 		} else {
-			// Display the message as usual
 			const missingMsg = 'Error\nThe following features required to run Godot projects on the Web are missing:\n';
 			displayFailureNotice(missingMsg + missing.join('\n'));
 		}
 	} else {
 		setStatusMode('progress');
+
+		/* =========================================================
+		   GIF LOADING SCREEN FADE-OUT
+		   ---------------------------------------------------------
+		   MIN_PLAY_MS            : minimum time the GIF is visible
+		   FADE_MS                : duration of the fade
+		   FADE_BACKGROUND_TOO    : true  → GIF + black bg fade together
+		                            false → GIF fades first, then black
+		   ========================================================= */
+		const MIN_PLAY_MS = 2500;
+		const FADE_MS = 1000;
+		const FADE_BACKGROUND_TOO = true;
+
+		const statusSplash = document.getElementById('status-splash');
+		const startTime = Date.now();
+		let fadingStarted = false;
+
+		function fadeOutStatus() {
+			if (fadingStarted) return;
+			fadingStarted = true;
+			initializing = false;
+			statusOverlay.style.transition = `opacity ${FADE_MS}ms ease`;
+			statusOverlay.style.opacity = '0';
+			setTimeout(() => {
+				if (statusOverlay.parentNode) statusOverlay.remove();
+			}, FADE_MS + 50);
+		}
+
 		engine.startGame({
 			'onProgress': function (current, total) {
 				if (current > 0 && total > 0) {
@@ -210,11 +243,23 @@ const engine = new Engine(GODOT_CONFIG);
 				}
 			},
 		}).then(() => {
-			setStatusMode('hidden');
+			// Engine is ready — enforce the minimum GIF play time
+			const elapsed = Date.now() - startTime;
+			const remaining = Math.max(0, MIN_PLAY_MS - elapsed);
+
+			setTimeout(() => {
+				if (FADE_BACKGROUND_TOO) {
+					// Fade the whole overlay (GIF + black bg) together
+					fadeOutStatus();
+				} else {
+					// Fade the GIF first (leaving black), then fade the black away
+					if (statusSplash) statusSplash.classList.add('fade-out');
+					setTimeout(fadeOutStatus, FADE_MS);
+				}
+			}, remaining);
 		}, displayFailureNotice);
 	}
 }());
 		</script>
 	</body>
 </html>
-
