@@ -26,7 +26,7 @@ body {
 	outline: none;
 }
 
-/* Fullscreen overlay that holds the splash GIF and error notices */
+/* Fullscreen overlay that holds the splash GIFs and error notices */
 #status {
 	position: absolute;
 	top: 0;
@@ -40,18 +40,36 @@ body {
 	align-items: center;
 	visibility: hidden;
 	z-index: 10;
+	/* Each fade step takes 0.2s */
+	transition: opacity 0.2s linear;
 }
 
-/* The animated splash GIF, centered in the middle of the screen */
-#status-splash {
-	width: 365px;
+/* First GIF, centered in the middle of the canvas */
+#status-splash { 
+	width: 365px; 
+	height: auto; 
+	max-width: none; 
+	max-height: none; 
+	object-fit: initial; 
+}
+
+/* Second GIF, centered horizontally and 100px above the canvas center */
+#status-splash-2 {
+	position: absolute;
+	bottom: calc(50% - 100px);
+	left: 50%;
+	transform: translate(-50%, -50%);
+	max-width: 60vw;
+	max-height: 60vh;
+	width: auto;
 	height: auto;
-	max-width: none;
-	max-height: none;
-	object-fit: initial;
+	object-fit: contain;
+	pointer-events: none;
+	user-select: none;
+	-webkit-user-drag: none;
 }
 
-/* Progress bar is not needed, we only show the GIF */
+/* Progress bar is not needed, we only show the GIFs */
 #status-progress {
 	display: none !important;
 }
@@ -85,6 +103,7 @@ body {
 
 		<div id="status">
 			<img id="status-splash" src="logo.gif" alt="Loading...">
+			<img id="status-splash-2" src="text.gif" alt="">
 			<progress id="status-progress"></progress>
 			<div id="status-notice"></div>
 		</div>
@@ -94,8 +113,10 @@ body {
 const GODOT_CONFIG = {"args":[],"canvasResizePolicy":1,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":7191028,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 const GODOT_THREADS_ENABLED = false;
 
-// How long the splash GIF is shown (in milliseconds).
+// How long the splash GIFs are shown (in milliseconds).
 const SPLASH_DURATION_MS = 3000;
+// Duration of each fade step (0.2s = 200ms).
+const FADE_STEP_MS = 200;
 
 const engine = new Engine(GODOT_CONFIG);
 
@@ -119,7 +140,7 @@ const engine = new Engine(GODOT_CONFIG);
 			return;
 		}
 		statusOverlay.style.visibility = 'visible';
-		// Progress bar is never shown, only the splash GIF and notices.
+		// Progress bar is never shown, only the splash GIFs and notices.
 		statusProgress.style.display = 'none';
 		statusNotice.style.display = mode === 'notice' ? 'block' : 'none';
 		statusMode = mode;
@@ -133,7 +154,19 @@ const engine = new Engine(GODOT_CONFIG);
 			setTimeout(hideStatusAfterSplash, remaining);
 			return;
 		}
-		setStatusMode('hidden');
+		fadeOutAndHide();
+	}
+
+	// 4-step fade-out:
+	//   0.0s – 0.2s : stay at 100%   (unchanged)
+	//   0.2s – 0.4s : transition to 66%
+	//   0.4s – 0.6s : transition to 33%
+	//   0.6s – 0.8s : transition to 0%, then remove overlay
+	function fadeOutAndHide() {
+		setTimeout(() => { statusOverlay.style.opacity = '0.66'; }, FADE_STEP_MS);
+		setTimeout(() => { statusOverlay.style.opacity = '0.33'; }, FADE_STEP_MS * 2);
+		setTimeout(() => { statusOverlay.style.opacity = '0'; },    FADE_STEP_MS * 3);
+		setTimeout(() => { setStatusMode('hidden'); },               FADE_STEP_MS * 4);
 	}
 
 	function setStatusNotice(text) {
@@ -196,14 +229,15 @@ const engine = new Engine(GODOT_CONFIG);
 			displayFailureNotice(missingMsg + missing.join('\n'));
 		}
 	} else {
-		// Show the splash overlay immediately (GIF starts playing)
+		// Show the splash overlay immediately (both GIFs start playing)
 		setStatusMode('progress');
 		engine.startGame({
 			'onProgress': function (current, total) {
 				// Progress bar is hidden, so we ignore progress updates.
 			},
 		}).then(() => {
-			// Game is ready - keep the GIF on screen until the 3 seconds are up.
+			// Game is ready - keep the GIFs on screen until the 3 seconds are up,
+			// then fade out and remove the overlay.
 			hideStatusAfterSplash();
 		}, displayFailureNotice);
 	}
