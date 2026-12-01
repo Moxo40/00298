@@ -39,26 +39,34 @@ body {
 	justify-content: center;
 	align-items: center;
 	visibility: hidden;
+	opacity: 1; /* will be animated during fade-out */
 	z-index: 10;
-	/* Each fade step takes 0.2s */
-	transition: opacity 0.2s linear;
 }
 
-/* First GIF, centered in the middle of the canvas */
-#status-splash { 
-	width: 365px; 
-	height: auto; 
-	max-width: none; 
-	max-height: none; 
-	object-fit: initial; 
-}
-
-/* Second GIF, centered horizontally and 100px above the canvas center */
-#status-splash-2 {
+/* Main logo GIF, centered */
+#status-splash {
 	position: absolute;
-	top: calc(50% - 100px);
+	top: 50%;
 	left: 50%;
 	transform: translate(-50%, -50%);
+	width: 365px;
+	height: auto;
+	max-width: none;
+	max-height: none;
+	object-fit: initial;
+	pointer-events: none;
+	user-select: none;
+	-webkit-user-drag: none;
+}
+
+/* Secondary text GIF, centered horizontally and 100px below the logo */
+#status-text {
+	position: absolute;
+	top: 50%;
+	left: 50%;
+	transform: translate(-50%, calc(-50% + 100px));
+	width: auto;
+	height: auto;
 	object-fit: contain;
 	pointer-events: none;
 	user-select: none;
@@ -99,7 +107,7 @@ body {
 
 		<div id="status">
 			<img id="status-splash" src="logo.gif" alt="Loading...">
-			<img id="status-splash-2" src="text.gif" alt="">
+			<img id="status-text" src="text.gif" alt="">
 			<progress id="status-progress"></progress>
 			<div id="status-notice"></div>
 		</div>
@@ -109,10 +117,8 @@ body {
 const GODOT_CONFIG = {"args":[],"canvasResizePolicy":1,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":false,"fileSizes":{"index.pck":7191028,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 const GODOT_THREADS_ENABLED = false;
 
-// How long the splash GIFs are shown (in milliseconds).
+// How long the splash GIFs are shown before starting the fade (milliseconds)
 const SPLASH_DURATION_MS = 3000;
-// Duration of each fade step (0.2s = 200ms).
-const FADE_STEP_MS = 200;
 
 const engine = new Engine(GODOT_CONFIG);
 
@@ -136,13 +142,33 @@ const engine = new Engine(GODOT_CONFIG);
 			return;
 		}
 		statusOverlay.style.visibility = 'visible';
-		// Progress bar is never shown, only the splash GIFs and notices.
-		statusProgress.style.display = 'none';
+		statusOverlay.style.opacity = '1';
+		statusProgress.style.display = 'none'; // never shown
 		statusNotice.style.display = mode === 'notice' ? 'block' : 'none';
 		statusMode = mode;
 	}
 
-	// Hide the splash screen, but never before SPLASH_DURATION_MS has elapsed.
+	// Stepped fade-out: 100% → 66% → 33% → 0% (each step held for 200ms)
+	function startFadeOut() {
+		if (!initializing) return;
+		statusOverlay.style.opacity = '1';
+		setTimeout(() => {
+			statusOverlay.style.opacity = '0.66';
+			setTimeout(() => {
+				statusOverlay.style.opacity = '0.33';
+				setTimeout(() => {
+					statusOverlay.style.opacity = '0';
+					setTimeout(() => {
+						statusOverlay.remove();
+						initializing = false;
+					}, 200);
+				}, 200);
+			}, 200);
+		}, 200);
+	}
+
+	// Wait until both the game is ready and SPLASH_DURATION_MS has elapsed,
+	// then begin the stepped fade-out.
 	function hideStatusAfterSplash() {
 		const elapsed = performance.now() - splashStartTime;
 		const remaining = SPLASH_DURATION_MS - elapsed;
@@ -150,19 +176,7 @@ const engine = new Engine(GODOT_CONFIG);
 			setTimeout(hideStatusAfterSplash, remaining);
 			return;
 		}
-		fadeOutAndHide();
-	}
-
-	// 4-step fade-out:
-	//   0.0s – 0.2s : stay at 100%   (unchanged)
-	//   0.2s – 0.4s : transition to 66%
-	//   0.4s – 0.6s : transition to 33%
-	//   0.6s – 0.8s : transition to 0%, then remove overlay
-	function fadeOutAndHide() {
-		setTimeout(() => { statusOverlay.style.opacity = '0.66'; }, FADE_STEP_MS);
-		setTimeout(() => { statusOverlay.style.opacity = '0.33'; }, FADE_STEP_MS * 2);
-		setTimeout(() => { statusOverlay.style.opacity = '0'; },    FADE_STEP_MS * 3);
-		setTimeout(() => { setStatusMode('hidden'); },               FADE_STEP_MS * 4);
+		startFadeOut();
 	}
 
 	function setStatusNotice(text) {
@@ -201,7 +215,6 @@ const engine = new Engine(GODOT_CONFIG);
 			} catch (err) {
 				serviceWorkerRegistrationPromise = Promise.reject(new Error('Service worker registration failed.'));
 			}
-			// There's a chance that installing the service worker would fix the issue
 			Promise.race([
 				serviceWorkerRegistrationPromise.then((registration) => {
 					if (registration != null) {
@@ -209,31 +222,28 @@ const engine = new Engine(GODOT_CONFIG);
 					}
 					return registration;
 				}).then(() => engine.installServiceWorker()),
-				// For some reason, `getRegistration()` can stall
 				new Promise((resolve) => {
 					setTimeout(() => resolve(), 2000);
 				}),
 			]).then(() => {
-				// Reload if there was no error.
 				window.location.reload();
 			}).catch((err) => {
 				console.error('Error while registering service worker:', err);
 			});
 		} else {
-			// Display the message as usual
 			const missingMsg = 'Error\nThe following features required to run Godot projects on the Web are missing:\n';
 			displayFailureNotice(missingMsg + missing.join('\n'));
 		}
 	} else {
-		// Show the splash overlay immediately (both GIFs start playing)
+		// Show the splash overlay immediately (GIFs start playing)
 		setStatusMode('progress');
 		engine.startGame({
 			'onProgress': function (current, total) {
-				// Progress bar is hidden, so we ignore progress updates.
+				// Progress bar hidden – ignore updates
 			},
 		}).then(() => {
-			// Game is ready - keep the GIFs on screen until the 3 seconds are up,
-			// then fade out and remove the overlay.
+			// Game ready – keep GIFs until the 3‑second minimum is reached,
+			// then run the stepped fade-out.
 			hideStatusAfterSplash();
 		}, displayFailureNotice);
 	}
